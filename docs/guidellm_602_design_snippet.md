@@ -22,8 +22,21 @@
 ### 3. Adaptive threshold
 
 - Prefer a **data-driven or timescale-based** merge threshold over fixed 1e-4 (noisy) or fixed 1s (over-smooth).
-- **Candidate rule:** Variable threshold = fraction of ITL (e.g. 10% of inter-token latency) so the sampling timescale matches request dynamics. Validate with simulated bursty data and before/after views.
+- **Candidate rule:** Variable threshold = fraction or multiple of ITL (e.g. 10% was an illustrative example, not a derived value) so the sampling timescale is related to request/token dynamics. Validate with simulated bursty data and before/after views.
 - **Rationale:** Fixed 1s hides within-second instability; 1e-4 inflates rate. A threshold tied to ITL (or request duration) balances resolution and stability.
+
+**Why not "10% ITL" as the answer?** The design used "e.g. 10%" only as a placeholder. In the simulation, 10% of ITL (e.g. 0.5 ms when ITL = 5 ms) is still so small that bursty completions within that window produce inflated rates — so 10% ITL does *not* fix the issue by itself. The stable "after" in the repo uses a **1 s** threshold to show interpretable stats; a production rule should be chosen by validation (see alternatives below).
+
+**Alternatives to consider:**
+
+| Approach | Pros | Cons |
+|----------|------|------|
+| **Larger fraction or multiple of ITL** (e.g. 1×–5× ITL) | Tied to system timescale; scales with model/setup. | Still need to pick the multiplier; 1× ITL may still be too small under burstiness. |
+| **Fixed "sane" minimum window** (e.g. 10–50 ms) | Simple, no ITL needed; works across backends. | Not adaptive to very fast or very slow models. |
+| **Data-driven: percentile of inter-completion gaps** (e.g. 25th percentile) | Adapts to actual burstiness; one threshold per run. | Requires collecting gaps; more implementation work. |
+| **Report at multiple timescales** (e.g. 10 ms, 100 ms, 1 s) | No single "wrong" choice; user or dashboard can pick. | More metrics to maintain and explain. |
+
+**Recommendation:** Treat "10% ITL" as one candidate to *test*, not as the default. Prefer either (a) a **fixed minimum window** (e.g. 10–50 ms) for simplicity, or (b) **multiple timescales** plus log/MAD so the choice of threshold matters less. Validate any rule with bursty simulated or real data before locking it in.
 
 ### 4. Profile-specific reporting
 
@@ -43,8 +56,8 @@ See `before_after_example.json` and `compare_estimators.py` output:
 
 ## Artifacts in this repo
 
-- `simulate_dgp.py` — DGP for bursty completion timestamps; rate samples at 1e-4, 1s, 10 ms, and adaptive (10% ITL).
-- `compare_estimators.py` — Compares current stats vs log(1+rate) mean/std vs MAD; writes `comparison_output.json` and `before_after_example.json`.
+- `simulate_dgp.py` — Wave-like DGP; rate samples at 1e-4, 1s, 10 ms, 50 ms, 10% ITL.
+- `compare_estimators.py` — Compares current stats vs log(1+rate) mean/std vs MAD; writes `comparison_output.json`, `before_after_example.json`, `three_way_comparison.json`.
 - Run from repo root: `python3 simulate_dgp.py` then `python3 compare_estimators.py`.
 
 This snippet can be pasted into a GitHub comment on #602 or used as a design doc for implementation.

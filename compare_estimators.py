@@ -81,11 +81,18 @@ def main() -> None:
         gt = json.load(f)
 
     true_mean_rps = gt["true_mean_rps"]
+    true_std_rps = gt.get("true_std_rps")
+    true_max_rps = gt.get("true_max_rps")
     print("=" * 60)
-    print("GuideLLM #602 — Estimator comparison (simulated bursty rates)")
+    print("GuideLLM #602 — Wave-like (concurrent/Poisson) simulation")
     print("=" * 60)
-    print(f"Ground truth: true_mean_rps = {true_mean_rps}, n_completions = {gt['n_completions']}, duration_s = {gt['duration_s']}")
-    print(f"Empirical mean RPS (completions/duration) = {gt['empirical_mean_rps']:.2f}")
+    print(f"True process (1 s reference): mean = {true_mean_rps:.2f}", end="")
+    if true_std_rps is not None:
+        print(f", std = {true_std_rps:.2f}", end="")
+    if true_max_rps is not None:
+        print(f", max = {true_max_rps:.2f}", end="")
+    print()
+    print(f"n_completions = {gt['n_completions']}, duration_s = {gt['duration_s']}, empirical mean RPS = {gt['empirical_mean_rps']:.2f}")
     print()
 
     comparison = {}
@@ -161,6 +168,77 @@ def main() -> None:
     with open(example_path, "w") as f:
         json.dump(example, f, indent=2)
     print(f"Wrote before/after example to {example_path}")
+
+    # Three-way comparison: baseline (nothing) vs 10% ITL vs fixed 10–50 ms
+    baseline = comparison["threshold_1e4"]
+    itl_10pct = comparison["threshold_adaptive_10pct_itl"]
+    fixed_10ms = comparison["threshold_10ms"]
+    fixed_50ms = comparison["threshold_50ms"]
+
+    print("=" * 60)
+    print("Three-way: baseline vs 10% ITL vs fixed 10–50 ms")
+    print("=" * 60)
+    print(f"Ground truth mean RPS = {true_mean_rps}")
+    print()
+    print(f"{'Approach':<35} {'mean RPS':>12} {'bias':>10} {'MAD':>8} {'n_samples':>10}")
+    print("-" * 80)
+
+    def row(label: str, c: dict) -> None:
+        mean_rps = c["current"]["mean"]
+        bias = mean_rps - true_mean_rps
+        mad_val = c["MAD"]
+        n = c["n_samples"]
+        print(f"{label:<35} {mean_rps:>12.2f} {bias:>10.2f} {mad_val:>8.2f} {n:>10}")
+
+    row("Baseline (1e-4, original)", baseline)
+    row("10% ITL (adaptive)", itl_10pct)
+    row("Fixed 10 ms", fixed_10ms)
+    row("Fixed 50 ms", fixed_50ms)
+    print()
+
+    three_way = {
+        "ground_truth_mean_rps": true_mean_rps,
+        "baseline_1e4": {
+            "label": "Baseline (original, threshold 1e-4)",
+            "mean_rps": baseline["current"]["mean"],
+            "bias": baseline["current"]["mean"] - true_mean_rps,
+            "MAD": baseline["MAD"],
+            "n_samples": baseline["n_samples"],
+        },
+        "adaptive_10pct_itl": {
+            "label": "10% ITL",
+            "mean_rps": itl_10pct["current"]["mean"],
+            "bias": itl_10pct["current"]["mean"] - true_mean_rps,
+            "MAD": itl_10pct["MAD"],
+            "n_samples": itl_10pct["n_samples"],
+        },
+        "fixed_10ms": {
+            "label": "Fixed 10 ms",
+            "mean_rps": fixed_10ms["current"]["mean"],
+            "bias": fixed_10ms["current"]["mean"] - true_mean_rps,
+            "MAD": fixed_10ms["MAD"],
+            "n_samples": fixed_10ms["n_samples"],
+        },
+        "fixed_50ms": {
+            "label": "Fixed 50 ms",
+            "mean_rps": fixed_50ms["current"]["mean"],
+            "bias": fixed_50ms["current"]["mean"] - true_mean_rps,
+            "MAD": fixed_50ms["MAD"],
+            "n_samples": fixed_50ms["n_samples"],
+        },
+    }
+    three_way_path = base / "three_way_comparison.json"
+    with open(three_way_path, "w") as f:
+        json.dump(three_way, f, indent=2)
+    print(f"Wrote three-way comparison to {three_way_path}")
+
+    # Issue #602 bug summary: bad measurement vs true process
+    if true_std_rps is not None:
+        baseline_stdev = baseline["current"]["stdev"]
+        print()
+        print("Issue #602: Low merge threshold (1e-4) → tiny durations → inflated rate.")
+        print(f"  Reported std with 1e-4 = {baseline_stdev:.2e}  vs  true process std = {true_std_rps:.2f}  (actual max ~50).")
+        print("  Sensible threshold (e.g. 1 s) recovers realistic stats; min/max/stdev/percentiles are poor for wave-like patterns.")
 
 
 if __name__ == "__main__":
